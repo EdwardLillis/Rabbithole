@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1013">
+<title>Rabbithole</title>
+<style>
+  :root{--bg:#0e1013;--ink:#f6f3ec;--dim:rgba(246,243,236,.72);--accent:#ffb547}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:#000;color:var(--ink);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden}
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+  a{color:var(--accent)}
+  #app{position:relative;max-width:480px;height:100vh;height:100dvh;margin:0 auto;background:var(--bg);overflow:hidden}
+  #feed{height:100%;overflow-y:scroll;scroll-snap-type:y mandatory;overscroll-behavior:contain;scrollbar-width:none}
+  #feed::-webkit-scrollbar{display:none}
+
+  .card{position:relative;height:100%;scroll-snap-align:start;scroll-snap-stop:always;overflow:hidden;user-select:none;-webkit-user-select:none}
+  .bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  .card.active .bg{animation:drift 18s ease-out forwards}
+  @keyframes drift{from{transform:scale(1)}to{transform:scale(1.14)}}
+  .shade{position:absolute;inset:0;background:linear-gradient(to bottom,rgba(0,0,0,.5),rgba(0,0,0,0) 22%,rgba(0,0,0,.25) 45%,rgba(0,0,0,.92) 80%)}
+
+  .text{position:absolute;left:0;right:68px;bottom:0;padding:16px 8px calc(22px + env(safe-area-inset-bottom)) 16px}
+  .why{display:inline-block;font-size:12px;font-weight:600;color:#1b1200;background:var(--accent);border-radius:99px;padding:2px 10px;margin-bottom:8px}
+  h2{font-size:27px;line-height:1.15;text-shadow:0 1px 8px rgba(0,0,0,.6)}
+  .desc{color:var(--dim);font-style:italic;margin:4px 0 8px}
+  .body{max-height:7.3em;overflow:hidden}
+  .card.open .body{max-height:48vh;overflow-y:auto;overscroll-behavior:contain}
+  .more{font-weight:700;padding:6px 0}
+  .credit{font-size:11px;color:var(--dim)}
+
+  .rail{position:absolute;right:8px;bottom:calc(30px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:16px;align-items:center}
+  .rail button,.rail a{display:flex;flex-direction:column;align-items:center;gap:2px;width:56px;font-size:11px;color:var(--ink);text-decoration:none}
+  .rail svg{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 1px 3px rgba(0,0,0,.6))}
+  .rail .on{color:var(--accent)}
+  .rail .on svg.fillable{fill:currentColor}
+
+  .burst{position:absolute;width:110px;height:110px;margin:-55px 0 0 -55px;fill:var(--accent);pointer-events:none;animation:burst .7s ease-out forwards}
+  @keyframes burst{0%{transform:scale(.3);opacity:0}30%{transform:scale(1.1);opacity:1}100%{transform:scale(1.3) translateY(-40px);opacity:0}}
+
+  header{position:absolute;top:0;left:0;right:0;display:flex;justify-content:center;gap:22px;padding:calc(12px + env(safe-area-inset-top)) 12px 8px;z-index:2}
+  header button{font-weight:700;opacity:.6;text-shadow:0 1px 4px #000}
+  header button.on{opacity:1;border-bottom:3px solid var(--accent)}
+
+  .panel{position:absolute;inset:0;z-index:1;background:var(--bg);overflow-y:auto;padding:70px 18px 30px;display:none}
+  .panel.show{display:block}
+  .panel h3{margin:6px 0 12px}
+  .row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #2a2e35}
+  .row a,.row label{flex:1}
+  .bar{width:80px;height:6px;border-radius:3px;background:#2a2e35;overflow:hidden}
+  .bar i{display:block;height:100%;background:var(--accent)}
+  .plain{margin-top:18px;color:var(--dim);text-decoration:underline}
+  .msg{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:30px}
+  .msg button{background:var(--accent);color:#1b1200;border-radius:99px;padding:8px 20px;font-weight:700}
+  #toast{position:absolute;left:50%;top:64px;transform:translateX(-50%);background:#fff;color:#111;border-radius:99px;padding:6px 14px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:3;white-space:nowrap}
+  #toast.show{opacity:1}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <button data-tab="feed" class="on">For You</button>
+    <button data-tab="saved">Saved</button>
+    <button data-tab="topics">Topics</button>
+  </header>
+  <main id="feed"></main>
+  <section id="saved" class="panel"></section>
+  <section id="topics" class="panel"></section>
+  <div id="toast" role="status"></div>
+</div>
+
+<script>
+// ---------- settings ----------
+const API = 'https://en.wikipedia.org/w/api.php';   // change "en" for another language
+const TOPICS = {
+  'history':'History', 'politics-and-government':'Politics', 'military-and-warfare':'War',
+  'business-and-economics':'Economics', 'philosophy-and-religion':'Philosophy',
+  'linguistics':'Language', 'literature':'Literature', 'visual-arts':'Art',
+  'biology':'Biology', 'physics':'Physics', 'space':'Space', 'technology':'Technology'
+};
+
+// ---------- saved state (stays on this device) ----------
+const blank = () => ({liked:{}, saved:{}, score:{}, off:{}, seen:[], seeds:[]});
+let state = blank();
+try { state = Object.assign(blank(), JSON.parse(localStorage.getItem('rabbithole'))); } catch {}
+const persist = () => { try { localStorage.setItem('rabbithole', JSON.stringify(state)); } catch {} };
+
+const $ = s => document.querySelector(s);
+const feed = $('#feed');
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
+const icons = {
+  like:  '<svg class="fillable" viewBox="0 0 24 24"><path d="M12 21S3 15 3 8.8A4.8 4.8 0 0 1 12 6a4.8 4.8 0 0 1 9 2.8C21 15 12 21 12 21z"/></svg>',
+  save:  '<svg class="fillable" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>',
+  share: '<svg viewBox="0 0 24 24"><path d="M12 15V3m0 0L7 8m5-5 5 5M5 13v8h14v-8"/></svg>',
+  sound: '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4zm13 0a4 4 0 0 1 0 6m2.5-9a8 8 0 0 1 0 12"/></svg>',
+  read:  '<svg viewBox="0 0 24 24"><path d="M3 5h6a3 3 0 0 1 3 3v12a3 3 0 0 0-3-2H3zm18 0h-6a3 3 0 0 0-3 3v12a3 3 0 0 1 3-2h6z"/></svg>'
+};
+let toastTimer;
+function toast(t){ const n=$('#toast'); n.textContent=t; n.classList.add('show'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>n.classList.remove('show'),1600); }
+
+// ---------- recommendation algorithm ----------
+const weight = t => state.score[t] ?? 1;
+function learn(item, points){
+  if (item.topic) state.score[item.topic] = Math.min(12, Math.max(.2, weight(item.topic) + points));
+  if (points >= 2) state.seeds = [{title:item.title, topic:item.topic}, ...state.seeds.filter(s=>s.title!==item.title)].slice(0,15);
+  persist();
+}
+const enabled = () => Object.keys(TOPICS).filter(t => !state.off[t]);
+function weightedTopic(){
+  const list = enabled();
+  let r = Math.random() * list.reduce((sum,t)=>sum+weight(t),0);
+  return list.find(t => (r -= weight(t)) <= 0) || list[0];
+}
+const anyOf = a => a[Math.floor(Math.random()*a.length)];
+
+// ---------- Wikipedia ----------
+async function query(params){
+  const url = API + '?' + new URLSearchParams({
+    action:'query', format:'json', formatversion:'2', origin:'*',
+    prop:'extracts|pageimages|description|info', inprop:'url',
+    exintro:'1', explaintext:'1', exlimit:'max',
+    piprop:'thumbnail', pithumbsize:'960', pilimit:'max', ...params});
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const data = await res.json();
+  if (data.error) throw new Error(data.error.info);
+  return data.query?.pages || [];
+}
+const search = (q, limit, extra={}) => query({generator:'search', gsrsearch:q, gsrnamespace:'0', gsrlimit:String(limit), ...extra});
+const tag = (pages, topic, why) => pages.map(p => ({
+  id:p.pageid, title:p.title, desc:p.description||'', url:p.fullurl,
+  img:p.thumbnail?.source||'', text:(p.extract||'').replace(/\(\s*[;,]?\s*\)/g,'').trim(), topic, why}));
+
+// Only Good and Featured articles, so the feed isn't full of one-line stubs
+function fromTopic(topic, why){
+  return search(`incategory:Good_articles|Featured_articles articletopic:${topic}`, 6, {gsrsort:'random'})
+    .then(p => tag(p, topic, why || TOPICS[topic]));
+}
+async function nextBatch(){
+  const jobs = [fromTopic(weightedTopic())];                       // what you seem to like
+  jobs.push(fromTopic(anyOf(enabled()), 'Something different'));   // stops a filter bubble
+  if (state.seeds.length){                                         // "more like this"
+    const s = anyOf(state.seeds);
+    jobs.push(search('morelike:' + s.title, 4).then(p => tag(p, s.topic, 'More like ' + s.title)));
+  }
+  const done = await Promise.allSettled(jobs);
+  let items = done.flatMap(r => r.status==='fulfilled' ? r.value : []);
+  if (!items.length) items = tag(await query({generator:'random', grnnamespace:'0', grnlimit:'10'}), null, 'Random');
+  return items.sort(()=>Math.random()-.5);
+}
+
+// ---------- feed ----------
+let loading = false, blocked = false;
+document.addEventListener('securitypolicyviolation', () => { blocked = true; });
+const onScreen = new Set();
+async function loadMore(){
+  if (loading) return;
+  loading = true;
+  feed.querySelector('.msg')?.remove();
+  try {
+    const seen = new Set(state.seen);
+    let items = await nextBatch();
+    const unique = items.filter((it,i) => it.text && !onScreen.has(it.id) && items.findIndex(o=>o.id===it.id)===i);
+    let fresh = unique.filter(it => !seen.has(it.id));
+    if (!fresh.length) fresh = unique;
+    fresh.forEach(addCard);
+    if (!fresh.length) showMessage('Nothing new came back. Try turning on more topics.');
+  } catch (e) {
+    await new Promise(r => setTimeout(r, 100));
+    showMessage(blocked || window.self !== window.top
+      ? "This preview is blocking Wikipedia. Download the file and open it in Chrome or Safari, or put it online."
+      : "Couldn't reach Wikipedia. Check your connection, or try putting the file online. (" + e.message + ')');
+  }
+  loading = false;
+}
+function showMessage(text){
+  const c = el('div','card msg'); const b = el('button','', 'Try again'); b.onclick = loadMore;
+  c.append(el('p','',text), b); feed.append(c);
+}
+
+function addCard(item){
+  onScreen.add(item.id);
+  const card = el('article','card'); card.item = item;
+  let hue = [...item.title].reduce((h,c)=>(h*31+c.charCodeAt(0))%360, 7);
+  card.style.background = `linear-gradient(160deg,hsl(${hue} 55% 34%),hsl(${(hue+70)%360} 60% 12%))`;
+  if (item.img){ const img = el('img','bg'); img.src=item.img; img.alt=''; img.loading='lazy'; img.onerror=()=>img.remove(); card.append(img); }
+
+  const text = el('div','text');
+  const body = el('p','body',item.text);
+  const more = el('button','more','more');
+  more.onclick = () => { more.textContent = card.classList.toggle('open') ? 'less' : 'more'; };
+  const credit = el('p','credit');
+  const src = el('a','', 'Wikipedia'); src.href=item.url; src.target='_blank'; src.rel='noopener';
+  credit.append('Text from ', src, ', CC BY-SA 4.0');
+  text.append(el('span','why',item.why), el('h2','',item.title), el('p','desc',item.desc), body, more, credit);
+
+  const rail = el('div','rail');
+  const button = (icon, label, fn) => { const b = el('button'); b.innerHTML = icons[icon]; b.append(label); b.setAttribute('aria-label',label); b.onclick=()=>fn(b); rail.append(b); return b; };
+  card.likeBtn = button('like','Like', () => toggle('liked', card, 2));
+  card.saveBtn = button('save','Save', () => toggle('saved', card, 3));
+  button('share','Share', async () => {
+    try {
+      if (navigator.share) await navigator.share({title:item.title, url:item.url});
+      else { await navigator.clipboard.writeText(item.url); toast('Link copied'); }
+    } catch {}
+  });
+  button('sound','Listen', toggleListen).classList.add('listen');
+  const read = el('a'); read.href=item.url; read.target='_blank'; read.rel='noopener'; read.innerHTML=icons.read; read.append('Read');
+  read.onclick = () => learn(item, 2); rail.append(read);
+
+  // double tap to like
+  let last = 0;
+  card.addEventListener('pointerup', e => {
+    if (e.target.closest('button,a,.open .body')) return;
+    if (Date.now() - last < 300){
+      if (!state.liked[item.id]) toggle('liked', card, 2);
+      const box = card.getBoundingClientRect();
+      const h = el('div'); h.innerHTML = icons.like; const svg = h.firstChild; svg.setAttribute('class','burst');
+      svg.style.left = (e.clientX-box.left)+'px'; svg.style.top = (e.clientY-box.top)+'px';
+      card.append(svg); setTimeout(()=>svg.remove(), 700);
+    }
+    last = Date.now();
+  });
+
+  card.append(el('div','shade'), text, rail);
+  paint(card);
+  feed.append(card);
+  watcher.observe(card);
+}
+function paint(card){
+  card.likeBtn.classList.toggle('on', !!state.liked[card.item.id]);
+  card.saveBtn.classList.toggle('on', !!state.saved[card.item.id]);
+  card.querySelector('.listen').classList.toggle('on', listening);
+}
+function toggle(list, card, points){
+  const it = card.item;
+  if (state[list][it.id]) { delete state[list][it.id]; learn(it, -points); state.seeds = state.seeds.filter(s => s.title !== it.title); }
+  else { state[list][it.id] = {title:it.title, url:it.url}; learn(it, points); if (list==='saved') toast('Saved'); }
+  persist(); paint(card);
+}
+
+// ---------- watch time: lingering counts for, flicking past counts against ----------
+let current = null, since = Date.now();
+function leave(){
+  if (!current) return;
+  const secs = (Date.now() - since) / 1000;
+  if (secs > 8) learn(current.item, .7); else if (secs < 1.5) learn(current.item, -.3);
+}
+const watcher = new IntersectionObserver(entries => {
+  for (const e of entries){
+    if (!e.isIntersecting || e.target === current) continue;
+    leave(); current?.classList.remove('active');
+    current = e.target; since = Date.now(); current.classList.add('active');
+    state.seen = [...state.seen.filter(i=>i!==current.item.id), current.item.id].slice(-500); persist();
+    if (listening) speak(current);
+    const cards = [...feed.querySelectorAll('article')];
+    if (cards.length - cards.indexOf(current) < 5) loadMore();
+  }
+}, {root:feed, threshold:.6});
+const step = dir => feed.scrollBy({top:dir*feed.clientHeight, behavior:'smooth'});
+
+// ---------- listen mode: reads the card aloud, then swipes for you ----------
+let listening = false, turn = 0;
+function speak(card){
+  const mine = ++turn; speechSynthesis.cancel();
+  const parts = [card.item.title, ...(card.item.text.slice(0,600).match(/[^.!?]+[.!?]*/g) || [])];
+  const say = i => {
+    if (mine !== turn) return;
+    if (i >= parts.length) return step(1);
+    const u = new SpeechSynthesisUtterance(parts[i]); u.onend = () => say(i+1); speechSynthesis.speak(u);
+  };
+  say(0);
+}
+function toggleListen(){
+  if (!('speechSynthesis' in window)) return toast('No voice available in this browser');
+  listening = !listening;
+  if (listening && current) speak(current); else { turn++; speechSynthesis.cancel(); }
+  feed.querySelectorAll('article').forEach(paint);
+  toast(listening ? 'Listen mode on' : 'Listen mode off');
+}
+
+// ---------- Saved and Topics tabs ----------
+function drawSaved(){
+  const box = $('#saved'); box.replaceChildren(el('h3','','Your saved articles'));
+  const all = Object.entries(state.saved);
+  if (!all.length) box.append(el('p','credit','Tap Save on anything you want to come back to.'));
+  for (const [id, it] of all.reverse()){
+    const row = el('div','row'); const a = el('a','',it.title); a.href=it.url; a.target='_blank'; a.rel='noopener';
+    const x = el('button','','Remove'); x.onclick = () => { delete state.saved[id]; persist(); feed.querySelectorAll('article').forEach(paint); drawSaved(); };
+    row.append(a,x); box.append(row);
+  }
+}
+function drawTopics(){
+  const box = $('#topics'); box.replaceChildren(el('h3','','What your feed thinks you like'));
+  const max = Math.max(...Object.keys(TOPICS).map(weight));
+  for (const [key,label] of Object.entries(TOPICS)){
+    const row = el('div','row'); const l = el('label'); const c = el('input'); c.type='checkbox'; c.checked=!state.off[key];
+    c.onchange = () => { state.off[key] = !c.checked; if (!enabled().length){ state.off[key]=false; c.checked=true; toast('Keep at least one on'); } persist(); };
+    l.append(c,' '+label);
+    const bar = el('span','bar'); const fill = el('i'); fill.style.width = (100*weight(key)/max)+'%'; bar.append(fill);
+    row.append(l,bar); box.append(row);
+  }
+  const reset = el('button','plain','Reset everything (likes, saves and history)');
+  reset.onclick = () => { if (reset.dataset.sure){ state = blank(); persist(); location.reload(); } else { reset.dataset.sure=1; reset.textContent='Tap again to confirm reset'; } };
+  box.append(reset);
+}
+document.querySelectorAll('header button').forEach(b => b.onclick = () => {
+  const tab = b.dataset.tab;
+  document.querySelectorAll('header button').forEach(o => o.classList.toggle('on', o===b));
+  if (tab !== 'feed' && listening) toggleListen();
+  if (tab === 'saved') drawSaved();
+  if (tab === 'topics') drawTopics();
+  $('#saved').classList.toggle('show', tab==='saved');
+  $('#topics').classList.toggle('show', tab==='topics');
+});
+addEventListener('keydown', e => {
+  if (e.key==='ArrowDown'){ e.preventDefault(); step(1); }
+  if (e.key==='ArrowUp'){ e.preventDefault(); step(-1); }
+  if (e.key==='l' && current) toggle('liked', current, 2);
+});
+
+loadMore();
+</script>
+</body>
+</html>
